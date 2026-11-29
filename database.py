@@ -6,7 +6,7 @@ async def init_db():
     async with aiosqlite.connect(DB_PATH) as db:
         # İstifadəçilər
         await db.execute("""CREATE TABLE IF NOT EXISTS users (
-            user_id INTEGER PRIMARY KEY, full_name TEXT, username TEXT, 
+            user_id INTEGER PRIMARY KEY, full_name TEXT, username TEXT, phone TEXT,
             balance REAL DEFAULT 0.0, referal_id INTEGER, referal_count INTEGER DEFAULT 0, 
             last_bonus TEXT, reg_date TEXT, is_vip INTEGER DEFAULT 0, is_blocked INTEGER DEFAULT 0)""")
         
@@ -38,25 +38,32 @@ async def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, ad_type TEXT, 
             title TEXT, link TEXT, price REAL, status TEXT DEFAULT 'pending', created_at TEXT)""")
         
-        # Sifarişlər
+        # Sifarişlər (Xmarket üçün)
         await db.execute("""CREATE TABLE IF NOT EXISTS orders (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, product_id INTEGER, 
             price REAL, status TEXT DEFAULT 'pending', created_at TEXT)""")
+        
+        # Əməliyyat Tarixçəsi (Loglar)
+        await db.execute("""CREATE TABLE IF NOT EXISTS transactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount REAL, 
+            reason TEXT, date TEXT)""")
+
+        # Pul çıxarışı sorğuları
+        await db.execute("""CREATE TABLE IF NOT EXISTS withdraw_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount REAL, 
+            status TEXT DEFAULT 'pending', created_at TEXT)""")
 
         # Admini bazaya əlavə et
         from config import ADMIN_ID
         await db.execute("INSERT OR IGNORE INTO users (user_id, full_name, balance) VALUES (?, ?, ?)", (ADMIN_ID, "Admin", 1000.0))
         
-        # Məcburi abunəlikləri əlavə et
-        from config import CHANNEL_ID, CHANNEL_URL, CHAT_ID, CHAT_URL
-        await db.execute("INSERT OR IGNORE INTO force_subs (chat_id, link, type) VALUES (?, ?, ?)", (CHANNEL_ID, CHANNEL_URL, "kanal"))
-        await db.execute("INSERT OR IGNORE INTO force_subs (chat_id, link, type) VALUES (?, ?, ?)", (CHAT_ID, CHAT_URL, "qrup"))
-        
-        # Test məhsulları
-        async with db.execute("SELECT COUNT(*) FROM products") as cursor:
+        # Məcburi abunəlikləri əlavə et (əgər boşdursa)
+        async with db.execute("SELECT COUNT(*) FROM force_subs") as cursor:
             if (await cursor.fetchone())[0] == 0:
-                await db.execute("INSERT INTO products (category, name, price, description, image_url) VALUES (?, ?, ?, ?, ?)", 
-                                 ("general", "PUBG 660 UC", 5.0, "PUBG Mobile üçün 660 UC", "https://i.imgur.com/example.png"))
+                from config import CHANNEL_ID, CHANNEL_URL, CHAT_ID, CHAT_URL
+                await db.execute("INSERT INTO force_subs (chat_id, link, type) VALUES (?, ?, ?)", (CHANNEL_ID, CHANNEL_URL, "kanal"))
+                await db.execute("INSERT INTO force_subs (chat_id, link, type) VALUES (?, ?, ?)", (CHAT_ID, CHAT_URL, "qrup"))
+        
         await db.commit()
 
 # --- KÖMƏKÇİ FUNKSİYALAR ---
@@ -65,9 +72,11 @@ async def get_user(user_id: int):
         async with db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)) as cursor:
             return await cursor.fetchone()
 
-async def update_balance(user_id: int, amount: float):
+async def update_balance(user_id: int, amount: float, reason: str = "Sistem"):
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (amount, user_id))
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        await db.execute("INSERT INTO transactions (user_id, amount, reason, date) VALUES (?, ?, ?, ?)", (user_id, amount, reason, now))
         await db.commit()
 
 async def get_products(category: str = None):
